@@ -5,13 +5,22 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { Card } from '@/components/ui/card'
 import { ScrollArea } from '@/components/ui/scroll-area'
-import { Plus, Send, MessageCircle } from 'lucide-react'
+import { Plus, Send, MessageCircle, Paperclip, X, File } from 'lucide-react'
 
 interface Message {
   id: string
   role: 'user' | 'assistant'
   content: string
   timestamp: Date
+  attachments?: Attachment[]
+}
+
+interface Attachment {
+  id: string
+  name: string
+  type: string
+  size: number
+  asset_id?: string
 }
 
 interface Conversation {
@@ -59,8 +68,11 @@ export default function HomePage() {
   const [input, setInput] = useState('')
   const [loading, setLoading] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([])
+  const [uploadingFiles, setUploadingFiles] = useState(false)
   const messagesEndRef = useRef<HTMLDivElement>(null)
   const inputRef = useRef<HTMLTextAreaElement>(null)
+  const fileInputRef = useRef<HTMLInputElement>(null)
 
   // Load conversations from localStorage on mount
   useEffect(() => {
@@ -129,17 +141,86 @@ export default function HomePage() {
     }
   }
 
+  const handleFileSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || [])
+    setSelectedFiles([...selectedFiles, ...files])
+    if (fileInputRef.current) {
+      fileInputRef.current.value = ''
+    }
+  }
+
+  const removeFile = (index: number) => {
+    setSelectedFiles(selectedFiles.filter((_, i) => i !== index))
+  }
+
+  const uploadFiles = async (files: File[]): Promise<string[]> => {
+    try {
+      setUploadingFiles(true)
+      const assetIds: string[] = []
+
+      for (const file of files) {
+        const formData = new FormData()
+        formData.append('files', file)
+
+        const response = await fetch('/api/upload', {
+          method: 'POST',
+          body: formData
+        })
+
+        if (!response.ok) {
+          throw new Error(`Failed to upload ${file.name}`)
+        }
+
+        const data = await response.json()
+        if (data.asset_ids && data.asset_ids.length > 0) {
+          assetIds.push(...data.asset_ids)
+        }
+      }
+
+      return assetIds
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'File upload failed')
+      return []
+    } finally {
+      setUploadingFiles(false)
+    }
+  }
+
+  const formatFileSize = (bytes: number): string => {
+    if (bytes === 0) return '0 Bytes'
+    const k = 1024
+    const sizes = ['Bytes', 'KB', 'MB']
+    const i = Math.floor(Math.log(bytes) / Math.log(k))
+    return Math.round(bytes / Math.pow(k, i) * 100) / 100 + ' ' + sizes[i]
+  }
+
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!input.trim() || loading || !currentConversation) return
+    if ((!input.trim() && selectedFiles.length === 0) || loading || !currentConversation) return
 
     // Create new conversation if this is the first message
     let conv = currentConversation
     if (conv.messages.length === 0) {
       conv = {
         ...conv,
-        title: getTruncatedPreview(input, 30)
+        title: getTruncatedPreview(input || selectedFiles[0]?.name || 'New Chat', 30)
       }
+    }
+
+    // Upload files if any are selected
+    let uploadedAssets: string[] = []
+    let attachmentsList: Attachment[] = []
+
+    if (selectedFiles.length > 0) {
+      uploadedAssets = await uploadFiles(selectedFiles)
+      attachmentsList = selectedFiles.map((file, idx) => ({
+        id: 'att_' + Date.now() + '_' + idx,
+        name: file.name,
+        type: file.type,
+        size: file.size,
+        asset_id: uploadedAssets[idx]
+      }))
+      setSelectedFiles([])
     }
 
     // Add user message
@@ -147,7 +228,8 @@ export default function HomePage() {
       id: 'msg_' + Date.now(),
       role: 'user',
       content: input,
-      timestamp: new Date()
+      timestamp: new Date(),
+      attachments: attachmentsList.length > 0 ? attachmentsList : undefined
     }
 
     const updatedConv = {
@@ -167,16 +249,24 @@ export default function HomePage() {
         content: msg.content
       }))
 
+      // Prepare the API request with file assets if available
+      const requestBody: any = {
+        message: input,
+        agent_id: AGENT_ID,
+        session_id: conv.session_id,
+        conversation_history: conversationHistory
+      }
+
+      // Add uploaded assets if any files were uploaded
+      if (uploadedAssets.length > 0) {
+        requestBody.assets = uploadedAssets
+      }
+
       // Call the Chat Assistant Agent via /api/agent
       const response = await fetch('/api/agent', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          message: input,
-          agent_id: AGENT_ID,
-          session_id: conv.session_id,
-          conversation_history: conversationHistory
-        })
+        body: JSON.stringify(requestBody)
       })
 
       if (!response.ok) {
@@ -347,7 +437,43 @@ export default function HomePage() {
                         : 'bg-slate-100 text-slate-900 rounded-bl-none'
                     }`}
                   >
-                    <p className="text-sm whitespace-pre-wrap break-words">{msg.content}</p>
+                    {msg.content && (
+                      <p className="text-sm whitespace-pre-wrap break-words">{msg.content}</p>
+                    )}
+
+                    {msg.attachments && msg.attachments.length > 0 && (
+                      <div className={`mt-3 space-y-2 ${msg.content ? 'pt-2 border-t' : ''} ${
+                        msg.role === 'user' ? 'border-slate-700' : 'border-slate-300'
+                      }`}>
+                        {msg.attachments.map(att => (
+                          <div
+                            key={att.id}
+                            className={`flex items-center gap-2 p-2 rounded ${
+                              msg.role === 'user'
+                                ? 'bg-slate-800'
+                                : 'bg-slate-200'
+                            }`}
+                          >
+                            <File className={`w-4 h-4 flex-shrink-0 ${
+                              msg.role === 'user' ? 'text-slate-300' : 'text-slate-600'
+                            }`} />
+                            <div className="min-w-0 flex-1">
+                              <p className={`text-xs font-medium truncate ${
+                                msg.role === 'user' ? 'text-slate-200' : 'text-slate-800'
+                              }`}>
+                                {att.name}
+                              </p>
+                              <p className={`text-xs ${
+                                msg.role === 'user' ? 'text-slate-400' : 'text-slate-600'
+                              }`}>
+                                {formatFileSize(att.size)}
+                              </p>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
                     <p className={`text-xs mt-2 ${
                       msg.role === 'user' ? 'text-slate-400' : 'text-slate-500'
                     }`}>
@@ -389,6 +515,41 @@ export default function HomePage() {
         {/* Input Section */}
         <div className="bg-white border-t border-slate-200 p-4">
           <form onSubmit={handleSendMessage} className="max-w-4xl mx-auto">
+            {/* File attachments preview */}
+            {selectedFiles.length > 0 && (
+              <div className="mb-3 p-3 bg-slate-50 rounded-lg border border-slate-200">
+                <p className="text-xs font-medium text-slate-700 mb-2">Attached files:</p>
+                <div className="space-y-2">
+                  {selectedFiles.map((file, idx) => (
+                    <div key={idx} className="flex items-center justify-between bg-white p-2 rounded border border-slate-200">
+                      <div className="flex items-center gap-2 flex-1 min-w-0">
+                        <File className="w-4 h-4 text-slate-500 flex-shrink-0" />
+                        <div className="min-w-0">
+                          <p className="text-sm text-slate-900 truncate">{file.name}</p>
+                          <p className="text-xs text-slate-500">{formatFileSize(file.size)}</p>
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => removeFile(idx)}
+                        disabled={uploadingFiles}
+                        className="ml-2 text-slate-500 hover:text-slate-700 disabled:opacity-50"
+                      >
+                        <X className="w-4 h-4" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* Upload progress indicator */}
+            {uploadingFiles && (
+              <div className="mb-3 p-3 bg-blue-50 rounded-lg border border-blue-200">
+                <p className="text-sm text-blue-900">Uploading files...</p>
+              </div>
+            )}
+
             <div className="flex gap-3 items-end">
               <div className="flex-1">
                 <textarea
@@ -397,20 +558,40 @@ export default function HomePage() {
                   onChange={e => setInput(e.target.value)}
                   onKeyDown={handleKeyDown}
                   placeholder="Type your message... (Shift+Enter for newline)"
-                  disabled={loading}
+                  disabled={loading || uploadingFiles}
                   className="w-full px-4 py-3 bg-slate-50 border border-slate-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-slate-900 focus:border-transparent resize-none disabled:bg-slate-100 disabled:text-slate-500 text-slate-900"
                   rows={1}
                 />
               </div>
-              <Button
-                type="submit"
-                disabled={loading || !input.trim()}
-                className="bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 h-auto px-4 py-3"
-              >
-                <Send className="w-5 h-5" />
-              </Button>
+              <div className="flex gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="icon"
+                  onClick={() => fileInputRef.current?.click()}
+                  disabled={loading || uploadingFiles}
+                  className="border-slate-300 hover:bg-slate-50"
+                >
+                  <Paperclip className="w-5 h-5" />
+                </Button>
+                <Button
+                  type="submit"
+                  disabled={loading || uploadingFiles || (!input.trim() && selectedFiles.length === 0)}
+                  className="bg-slate-900 hover:bg-slate-800 disabled:bg-slate-400 h-auto px-4 py-3"
+                >
+                  <Send className="w-5 h-5" />
+                </Button>
+              </div>
             </div>
           </form>
+          <input
+            ref={fileInputRef}
+            type="file"
+            multiple
+            onChange={handleFileSelect}
+            className="hidden"
+            accept=".pdf,.txt,.doc,.docx,.xls,.xlsx,.png,.jpg,.jpeg,.gif,.webp,.svg"
+          />
         </div>
       </div>
     </div>
