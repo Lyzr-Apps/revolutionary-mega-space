@@ -1,0 +1,65 @@
+{
+  "version": "1.0",
+  "updated_at": "2025-12-09T00:00:00Z",
+  "workflow": {
+    "nodes": [
+      {
+        "id": "user_input",
+        "type": "input",
+        "label": "User Query",
+        "nodeCategory": "input",
+        "description": "User enters message in chat interface",
+        "position": { "x": 100, "y": 200 }
+      },
+      {
+        "id": "chat_agent",
+        "type": "agent",
+        "label": "Chat Assistant Agent",
+        "nodeCategory": "agent",
+        "description": "Processes user queries with conversation context and generates responses",
+        "position": { "x": 500, "y": 200 }
+      },
+      {
+        "id": "output",
+        "type": "end",
+        "label": "Response",
+        "nodeCategory": "end",
+        "description": "Agent response displayed in chat",
+        "position": { "x": 900, "y": 200 }
+      }
+    ],
+    "edges": [
+      {
+        "source": "user_input",
+        "target": "chat_agent",
+        "label": "Send message"
+      },
+      {
+        "source": "chat_agent",
+        "target": "output",
+        "label": "Response"
+      }
+    ]
+  },
+  "agents": [
+    {
+      "agent_id": "693807981f3e985c1e365357",
+      "node_id": "chat_agent",
+      "name": "Chat Assistant Agent",
+      "description": "Conversational AI assistant that responds to user queries, maintains context across messages, and provides helpful, informative responses in a natural conversational manner",
+      "agent_role": "Conversational AI Assistant",
+      "agent_goal": "Provide helpful, contextual responses to user queries while maintaining conversation history and delivering excellent conversational experience",
+      "provider_id": "OpenAI",
+      "model": "gpt-4o",
+      "temperature": 0.7,
+      "top_p": 0.95,
+      "features": ["MEMORY"],
+      "has_knowledge_base": false,
+      "rag_id": null,
+      "rag_name": null,
+      "position": { "x": 500, "y": 200 },
+      "created_at": "2025-12-09T00:00:00Z"
+    }
+  ],
+  "knowledge_bases": []
+}
